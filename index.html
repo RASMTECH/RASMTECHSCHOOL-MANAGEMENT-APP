@@ -7363,9 +7363,33 @@ button:active, [role="button"]:active {
   }
 }
 </style>
+<style id="rasm-geometric-loader-style">
+/* RASM 360 shared geometric activity loader */
+#rasmGlobalLoader{position:fixed;inset:0;z-index:2000000;display:none;place-items:center;padding:20px;background:rgba(3,20,43,.58);backdrop-filter:blur(3px)}
+#rasmGlobalLoader.is-visible{display:grid}
+#rasmGlobalLoader .rasm-loader-card{width:min(92vw,330px);padding:28px 24px 24px;border:1px solid rgba(255,255,255,.24);border-radius:20px;background:linear-gradient(145deg,#082e5c,#0757a5);box-shadow:0 22px 70px rgba(0,0,0,.3);text-align:center;color:#fff}
+.rasm-geo-loader{position:relative;width:76px;height:76px;margin:0 auto 18px;animation:rasmGeoSpin 2.8s linear infinite}
+.rasm-geo-loader span{position:absolute;inset:8px;border:4px solid transparent;border-top-color:#fff;border-right-color:#7dd3fc;border-radius:13px}
+.rasm-geo-loader span:nth-child(2){inset:16px;border-top-color:#facc15;border-left-color:#fff;animation:rasmGeoReverse 1.8s linear infinite}
+.rasm-geo-loader span:nth-child(3){inset:24px;border:3px solid #8be0ff;border-radius:3px;animation:rasmGeoPulse 1.2s ease-in-out infinite alternate}
+#rasmLoaderTitle{font-size:17px;font-weight:800}#rasmLoaderMessage{font-size:13px;line-height:1.5;color:#dcecff;margin-top:7px}
+@keyframes rasmGeoSpin{to{transform:rotate(360deg)}}@keyframes rasmGeoReverse{to{transform:rotate(-315deg)}}@keyframes rasmGeoPulse{from{scale:.78;opacity:.65}to{scale:1.12;opacity:1}}
+@media(prefers-reduced-motion:reduce){.rasm-geo-loader,.rasm-geo-loader span{animation:none!important}}
+</style>
 </head>
 
 <body>
+<div id="rasmGlobalLoader" role="status" aria-live="polite" aria-hidden="true"><div class="rasm-loader-card"><div class="rasm-geo-loader" aria-hidden="true"><span></span><span></span><span></span></div><div id="rasmLoaderTitle">RASM 360</div><div id="rasmLoaderMessage">Please wait while we prepare your workspace…</div></div></div>
+<script id="rasm-geometric-loader-controller">
+(function(){
+ const overlay=document.getElementById('rasmGlobalLoader'),title=document.getElementById('rasmLoaderTitle'),message=document.getElementById('rasmLoaderMessage');let hideTimer=null;
+ window.rasmShowLoader=function(heading,detail){if(!overlay)return;clearTimeout(hideTimer);title.textContent=heading||'RASM 360';message.textContent=detail||'Please wait while we prepare your workspace…';overlay.classList.add('is-visible');overlay.setAttribute('aria-hidden','false');};
+ window.rasmHideLoader=function(){if(!overlay)return;clearTimeout(hideTimer);overlay.classList.remove('is-visible');overlay.setAttribute('aria-hidden','true');};
+ window.rasmFlashLoader=function(heading,detail,duration){window.rasmShowLoader(heading,detail);hideTimer=setTimeout(window.rasmHideLoader,duration||650);};
+ document.addEventListener('click',function(e){const b=e.target.closest('button,[role="button"]');if(!b||b.disabled||b.closest('#rasmGlobalLoader'))return;if(b.id==='registerBtn'||b.id==='loginButton'||b.matches('#loginForm button[type="submit"]'))return;const label=(b.innerText||b.getAttribute('aria-label')||'').replace(/\s+/g,' ').trim();const nav=!!(b.closest('.sidebar-scroll,.sidebar,.main-menu,.submenu')||(b.hasAttribute('onclick')&&/show\s*\(/.test(b.getAttribute('onclick')||'')));window.rasmFlashLoader(nav?'Opening '+(label||'section')+'…':'Processing…',nav?'Loading your selected section.':'Please wait while your action is processed.',nav?520:650);},true);
+})();
+</script>
+
 
 <div id="splashScreen" style="
   position:fixed;
@@ -20169,6 +20193,7 @@ function show(id) {
 
   if (window.__activeSection === id) return;
 
+  if (window.rasmShowLoader) window.rasmShowLoader("Opening section…", "Loading your selected school workspace.");
   window.__activeSection = id;
   window.currentSection = id;
 
@@ -20229,6 +20254,7 @@ if(menuUsers){
   }
 
   console.log("📂 Opened Section:", id);
+  requestAnimationFrame(() => setTimeout(() => window.rasmHideLoader && window.rasmHideLoader(), 420));
 }
 
 /* =========================================================
@@ -20616,6 +20642,7 @@ window.register = async () => {
   try {
 
     window.__registering = true;
+    if (window.rasmShowLoader) window.rasmShowLoader("Creating your school…", "Registering your school and setting up your administrator account.");
 
     btn.disabled = true;
     btn.innerHTML = `
@@ -20837,6 +20864,7 @@ const schoolData = {
     });
 
   } finally {
+    if (window.rasmHideLoader) window.rasmHideLoader();
 
     window.__registering = false;
 
@@ -29561,6 +29589,8 @@ console.log(
 ============================================================ */
 
 window.setLoginLoading = function (isLoading, message = "Signing you in...") {
+    if (isLoading && window.rasmShowLoader) window.rasmShowLoader("Signing you in…", message || "Verifying your account and loading your school workspace.");
+    if (!isLoading && window.rasmHideLoader) window.rasmHideLoader();
 
     try {
 
@@ -30002,6 +30032,8 @@ window.setLoginLoading = function (
     loading,
     message = "Signing in..."
 ) {
+    if (loading && window.rasmShowLoader) window.rasmShowLoader("Signing you in…", message || "Verifying your account and loading your school workspace.");
+    if (!loading && window.rasmHideLoader) window.rasmHideLoader();
 
     try {
 
@@ -31035,6 +31067,12 @@ window.login = async function () {
         /* ====================================================
          LOGIN WELCOME — CENTERED AND CONFIRMED BY USER
          ==================================================== */
+      // The global loader uses z-index: 2000000, which is above SweetAlert.
+      // Hide it before showing/awaiting the welcome dialog so the dialog is clickable.
+      if (typeof window.rasmHideLoader === "function") {
+        window.rasmHideLoader();
+      }
+
       try {
         if (typeof Swal !== "undefined") {
           await Swal.fire({
