@@ -7382,11 +7382,48 @@ button:active, [role="button"]:active {
 <div id="rasmGlobalLoader" role="status" aria-live="polite" aria-hidden="true"><div class="rasm-loader-card"><div class="rasm-geo-loader" aria-hidden="true"><span></span><span></span><span></span></div><div id="rasmLoaderTitle">RASM 360</div><div id="rasmLoaderMessage">Please wait while we prepare your workspace…</div></div></div>
 <script id="rasm-geometric-loader-controller">
 (function(){
- const overlay=document.getElementById('rasmGlobalLoader'),title=document.getElementById('rasmLoaderTitle'),message=document.getElementById('rasmLoaderMessage');let hideTimer=null;
- window.rasmShowLoader=function(heading,detail){if(!overlay)return;clearTimeout(hideTimer);title.textContent=heading||'RASM 360';message.textContent=detail||'Please wait while we prepare your workspace…';overlay.classList.add('is-visible');overlay.setAttribute('aria-hidden','false');};
- window.rasmHideLoader=function(){if(!overlay)return;clearTimeout(hideTimer);overlay.classList.remove('is-visible');overlay.setAttribute('aria-hidden','true');};
- window.rasmFlashLoader=function(heading,detail,duration){window.rasmShowLoader(heading,detail);hideTimer=setTimeout(window.rasmHideLoader,duration||650);};
- document.addEventListener('click',function(e){const b=e.target.closest('button,[role="button"]');if(!b||b.disabled||b.closest('#rasmGlobalLoader'))return;if(b.id==='registerBtn'||b.id==='loginButton'||b.matches('#loginForm button[type="submit"]'))return;const label=(b.innerText||b.getAttribute('aria-label')||'').replace(/\s+/g,' ').trim();const nav=!!(b.closest('.sidebar-scroll,.sidebar,.main-menu,.submenu')||(b.hasAttribute('onclick')&&/show\s*\(/.test(b.getAttribute('onclick')||'')));window.rasmFlashLoader(nav?'Opening '+(label||'section')+'…':'Processing…',nav?'Loading your selected section.':'Please wait while your action is processed.',nav?520:650);},true);
+ 'use strict';
+ const overlay=document.getElementById('rasmGlobalLoader');
+ const title=document.getElementById('rasmLoaderTitle');
+ const message=document.getElementById('rasmLoaderMessage');
+ let hideTimer=null, operationDepth=0, operationToken=0;
+ if(!overlay||!title||!message)return;
+ function clearHideTimer(){if(hideTimer){clearTimeout(hideTimer);hideTimer=null;}}
+ window.rasmShowLoader=function(heading,detail){
+   clearHideTimer();
+   title.textContent=heading||'RASM 360';
+   message.textContent=detail||'Please wait while we prepare your workspace…';
+   overlay.classList.add('is-visible');overlay.setAttribute('aria-hidden','false');
+ };
+ window.rasmHideLoader=function(){
+   clearHideTimer();operationDepth=0;operationToken++;
+   overlay.classList.remove('is-visible');overlay.setAttribute('aria-hidden','true');
+ };
+ // Decorative feedback is reserved for navigation. It never covers ordinary
+ // save/delete/print buttons and has a bounded lifetime if navigation fails.
+ window.rasmFlashLoader=function(heading,detail,duration){
+   window.rasmShowLoader(heading,detail);
+   const token=++operationToken;
+   hideTimer=setTimeout(function(){if(token===operationToken&&operationDepth===0)window.rasmHideLoader();},Math.max(900,Number(duration)||1400));
+ };
+ // Use this helper around real asynchronous work so the loader stays visible
+ // until the operation settles, including when Firebase rejects the request.
+ window.rasmWithLoader=async function(task,heading,detail){
+   if(typeof task!=='function')throw new TypeError('rasmWithLoader expects an async function.');
+   operationDepth++;const token=++operationToken;window.rasmShowLoader(heading||'Processing…',detail||'Please wait while we complete this operation.');
+   try{return await task();}
+   finally{operationDepth=Math.max(0,operationDepth-1);if(operationDepth===0&&token<=operationToken)window.rasmHideLoader();}
+ };
+ document.addEventListener('click',function(e){
+   const target=e.target;const b=target&&target.closest?target.closest('button,[role="button"],a'):null;
+   if(!b||b.disabled||b.closest('#rasmGlobalLoader'))return;
+   const isNavigation=!!b.closest('.sidebar-scroll,.sidebar,.main-menu,.submenu');
+   if(!isNavigation)return;
+   const label=(b.innerText||b.getAttribute('aria-label')||b.getAttribute('title')||'').replace(/\s+/g,' ').trim();
+   window.rasmFlashLoader('Opening '+(label||'section')+'…','Loading your selected section.',1500);
+ },true);
+ window.addEventListener('pagehide',window.rasmHideLoader);
+ document.addEventListener('visibilitychange',function(){if(document.visibilityState==='hidden')window.rasmHideLoader();});
 })();
 </script>
 
@@ -27252,11 +27289,11 @@ window.RASM360_SUBSCRIPTION_CONFIG =
 
     currency: "KES",
 
-    firebaseRefreshMs: 60 * 1000,
+    firebaseRefreshMs: 5 * 60 * 1000,
 
     countdownRefreshMs: 1000,
 
-    learnerRefreshMs: 60 * 1000
+    learnerRefreshMs: 5 * 60 * 1000
 
   };
 
@@ -37625,18 +37662,12 @@ window.deleteAllTeachers = async function () {
         closeSweetLoader();
 
 
+        console.error("[RASM 360] Teacher recycle-bin operation was not confirmed:", error);
         await Swal.fire({
-
-            icon:
-                "error",
-
-            title:
-                "Operation Failed",
-
-            text:
-                error?.message ||
-                "Unable to move teachers to the Recycle Bin."
-
+            icon: "error",
+            title: "Teachers were not moved",
+            text: "The server did not confirm this change. Your records have been left unchanged. Please check your connection and permissions, then try again.",
+            confirmButtonText: "Close"
         });
 
     }
@@ -156929,30 +156960,16 @@ const rasmSmDb = getDatabase(getApp());
       sessionStorage.getItem('currentSchoolId')||'').trim();
   }
   function startSchoolPackageWatcher(){
+    // Avoid a live listener on schools/{schoolId}. That node may contain the
+    // complete school database, so every learner/fee/marks update can trigger
+    // a large download and callback. Existing bounded polling refreshes plans.
     const sid=currentSchoolId();
-    if(!sid || schoolPackageWatchId===sid) return;
+    if(!sid) return;
     if(typeof schoolPackageUnsubscribe==='function'){
       try{schoolPackageUnsubscribe();}catch(_){}
     }
+    schoolPackageUnsubscribe=null;
     schoolPackageWatchId=sid;
-    schoolPackageUnsubscribe=onValue(ref(rasmSmDb,'schools/'+sid),snap=>{
-      if(!snap.exists()) return;
-      const fresh=snap.val()||{};
-      window.subscriptionData=fresh;
-      window.__rasmLastVerifiedSchool=fresh;
-      const allowed=window.hasRasmPackageAccess('examManagement',fresh) ||
-                    window.hasRasmPackageAccess('schoolManagement',fresh);
-      const record={allowed,checkedAt:Date.now(),school:fresh};
-      if(window.__subscriptionAccessCache && typeof window.__subscriptionAccessCache.set==='function'){
-        window.__subscriptionAccessCache.set(sid,record);
-      }
-      try{localStorage.setItem('rasm360_subscription_access_'+sid,JSON.stringify(record));}catch(_){}
-      document.dispatchEvent(new CustomEvent('rasm360:school-package-updated',{
-        detail:{schoolId:sid,schoolManagementActive:window.hasRasmPackageAccess('schoolManagement',fresh)}
-      }));
-    },error=>{
-      console.warn('[RASM 360] Live School Management subscription sync failed:',error);
-    });
   }
   window.startRasmSchoolPackageWatcher=startSchoolPackageWatcher;
 
