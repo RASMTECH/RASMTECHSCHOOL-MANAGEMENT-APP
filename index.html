@@ -156411,7 +156411,9 @@ window.loadICT=async function(){if(window.__RASM_LOGIN_COMPLETE!==true){if(windo
     end(operation, outcome){
       state.pendingWrites = Math.max(0,state.pendingWrites - 1);
       if (outcome === 'error') {
-        notifyResult('error','Operation failed','The server did not confirm this change. Please try again.');
+        // Suppress the repeated global popup. Keep the failed-write count and
+        // diagnostics available in the browser console without interrupting users.
+        console.warn('[RASM 360] A server write was not confirmed. Check the related operation and Firebase/network status.');
       } else if (outcome === 'queued') {
         state.queuedWrites++;
       } else {
